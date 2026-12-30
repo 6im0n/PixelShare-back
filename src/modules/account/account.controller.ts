@@ -42,34 +42,38 @@ export class AccountController {
   @Roles('admin', 'photographer')
   @Get('clients')
   listClients(@CurrentUser() user: AuthUser) {
-    return this.account.listClients(user.id, user.role);
+    return this.account.listClients(user.id);
   }
 
   @UseGuards(RolesGuard)
   @Roles('admin')
   @Get('users')
-  listUsers() {
-    return this.account.listUsers();
+  listUsers(@CurrentUser() user: AuthUser) {
+    return this.account.listUsers(user.id);
   }
 
   @UseGuards(RolesGuard)
   @Roles('admin')
   @Get('users/:id/libraries')
-  getUserLibraries(@Param('id', ParseUUIDPipe) id: string) {
-    return this.account.getUserLibraries(id);
+  getUserLibraries(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.account.getUserLibraries(id, user.id);
   }
 
   @UseGuards(RolesGuard)
   @Roles('admin')
   @Patch('users/:id')
-  updateUser(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto) {
-    return this.account.updateUser(id, dto);
+  updateUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateUserDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.account.updateUser(id, dto, user.id);
   }
 
   @UseGuards(RolesGuard)
   @Roles('admin')
   @Delete('users/:id')
-  deleteUser(@Param('id', ParseUUIDPipe) id: string) {
-    return this.account.deleteUser(id);
+  deleteUser(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.account.deleteUser(id, user.id);
   }
 }

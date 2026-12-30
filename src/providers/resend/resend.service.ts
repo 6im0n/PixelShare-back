@@ -197,6 +197,7 @@ export function clientSelectionEmailHtml(opts: {
 export function invitationEmailHtml(opts: {
   name: string;
   inviterName: string;
+  asPhotographer: boolean;
   code: string;
   link: string;
 }): string {
@@ -222,7 +223,7 @@ export function invitationEmailHtml(opts: {
           <p style="margin:0;font-size:15px;color:#3f3f46;">Hi <strong>${name}</strong>,</p>
         </td></tr>
         <tr><td style="padding-bottom:24px;">
-          <p style="margin:0;font-size:15px;color:#52525b;line-height:1.6;"><strong>${inviterName}</strong> invited you to join PixelShare. Click the button below to create your account.</p>
+          <p style="margin:0;font-size:15px;color:#52525b;line-height:1.6;"><strong>${inviterName}</strong> invited you to join PixelShare${opts.asPhotographer ? ' as a photographer' : ''}. Click the button below to create your account.</p>
         </td></tr>
         <tr><td style="padding-bottom:24px;" align="center">
           <a href="${link}" style="display:inline-block;background:#6366f1;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:12px 32px;border-radius:8px;">Create my account</a>

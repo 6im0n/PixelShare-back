@@ -45,7 +45,7 @@ export class PhotosService {
     user: AuthUser,
     page: { limit: number; offset: number } = { limit: 100, offset: 0 },
   ) {
-    if (!(await this.drizzle.canAccessLibrary(libraryId, user.id, user.role))) {
+    if (!(await this.drizzle.canAccessLibrary(libraryId, user.id))) {
       throw new ForbiddenException('no access');
     }
     return this.drizzle.db
@@ -59,7 +59,7 @@ export class PhotosService {
 
   async upload(libraryId: string, user: AuthUser, file: UploadInput) {
     const lib = await this.drizzle.requireLibrary(libraryId);
-    if (user.role !== 'admin' && lib.photographerId !== user.id) {
+    if (lib.photographerId !== user.id) {
       throw new ForbiddenException('only owner can upload');
     }
     if (!file.buffer?.length) throw new BadRequestException('empty file');
@@ -127,7 +127,7 @@ export class PhotosService {
   async remove(photoId: string, user: AuthUser) {
     const photo = await this.drizzle.requirePhoto(photoId);
     const lib = await this.drizzle.requireLibrary(photo.libraryId);
-    if (user.role !== 'admin' && lib.photographerId !== user.id) {
+    if (lib.photographerId !== user.id) {
       throw new ForbiddenException('not your photo');
     }
     await this.drizzle.db.delete(photos).where(eq(photos.id, photoId));
@@ -141,7 +141,7 @@ export class PhotosService {
     kind: 'original' | 'thumbnail',
   ): Promise<{ buffer: Buffer; mime: string; name: string }> {
     const photo = await this.drizzle.requirePhoto(photoId);
-    if (!(await this.drizzle.canAccessLibrary(photo.libraryId, user.id, user.role))) {
+    if (!(await this.drizzle.canAccessLibrary(photo.libraryId, user.id))) {
       throw new ForbiddenException('no access');
     }
     const path = kind === 'original' ? photo.originalPath : photo.thumbnailPath;

@@ -52,7 +52,7 @@ NODE_ENV=production bun dist/main.js
 
 ## Auth
 
-- `POST /api/auth/register` — email + password (Argon2id hash) + name + optional role
+- `POST /api/auth/register` — email + password (Argon2id hash) + name + invitation code (role comes from the invitation)
 - `POST /api/auth/login` — returns `{ accessToken, refreshToken, expiresIn, user }`
 - `POST /api/auth/refresh` — rotate access token
 - `GET /api/auth/me` — current JWT user (needs Bearer token)
