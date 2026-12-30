@@ -1,5 +1,5 @@
 import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
-import type { UserRole } from '../../../shared/types';
+import { LANGUAGES, type Language, type UserRole } from '../../../shared/types';
 
 export class UpdateMeDto {
   @IsOptional()
@@ -19,6 +19,10 @@ export class UpdateMeDto {
   @MinLength(8)
   @MaxLength(256)
   password?: string;
+
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language?: Language;
 }
 
 export class RequestEmailChangeDto {

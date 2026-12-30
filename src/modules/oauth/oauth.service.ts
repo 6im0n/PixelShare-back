@@ -63,11 +63,11 @@ export class OAuthService {
         })
         .returning();
       if (!created) throw new InternalServerErrorException('create oauth user failed');
-      const role = await this.invitations.consume(
+      const invited = await this.invitations.consume(
         { code: invitationCode, userId: created.id, email },
         tx,
       );
-      return { ...created, role };
+      return { ...created, ...invited };
     });
   }
 

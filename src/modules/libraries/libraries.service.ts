@@ -19,10 +19,10 @@ import {
   users,
 } from '../../providers/drizzle/schema/schema';
 import {
-  ResendService,
-  clientSelectionEmailHtml,
-  photographerSelectionEmailHtml,
-} from '../../providers/resend/resend.service';
+  clientSelectionEmail,
+  photographerSelectionEmail,
+} from '../../providers/resend/emails';
+import { ResendService } from '../../providers/resend/resend.service';
 import type { AuthUser } from '../../shared/types';
 import type { CreateLibraryDto, UpdateLibraryDto } from './dto/libraries.dto';
 
@@ -56,7 +56,7 @@ export class LibrariesService {
 
     if (user.role === 'photographer' || user.role === 'admin') {
       const clients = await this.drizzle.db
-        .select({ email: users.email, name: users.name })
+        .select({ email: users.email, name: users.name, language: users.language })
         .from(libraryClients)
         .innerJoin(users, eq(users.id, libraryClients.clientId))
         .where(eq(libraryClients.libraryId, libraryId));
@@ -65,9 +65,9 @@ export class LibrariesService {
         clients.map((c) =>
           this.resend.send({
             to: c.email,
-            subject: `${photographer.name} sent you a new selection in ${lib.name}`,
-            html: photographerSelectionEmailHtml({
-              clientName: c.name,
+            ...photographerSelectionEmail({
+              language: c.language,
+              name: c.name,
               photographerName: photographer.name,
               libraryName: lib.name,
               link,
@@ -108,9 +108,9 @@ export class LibrariesService {
 
     await this.resend.send({
       to: photographer.email,
-      subject: `${user.name} selected ${selectedCount}/${total} photos in ${lib.name}`,
-      html: clientSelectionEmailHtml({
-        photographerName: photographer.name,
+      ...clientSelectionEmail({
+        language: photographer.language,
+        name: photographer.name,
         clientName: user.name,
         libraryName: lib.name,
         selectedCount,

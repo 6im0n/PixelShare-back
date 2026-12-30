@@ -16,6 +16,8 @@ import {
 
 export const userRoleEnum = pgEnum('user_role', ['admin', 'photographer', 'client']);
 
+export const languageEnum = pgEnum('language', ['en', 'fr']);
+
 export const users = pgTable(
   'users',
   {
@@ -24,6 +26,7 @@ export const users = pgTable(
     name: varchar('name', { length: 160 }).notNull(),
     passwordHash: text('password_hash'),
     role: userRoleEnum('role').notNull(),
+    language: languageEnum('language').notNull().default('en'),
     oauthProvider: varchar('oauth_provider', { length: 32 }),
     oauthProviderId: varchar('oauth_provider_id', { length: 255 }),
     emailVerified: boolean('email_verified').notNull().default(false),
@@ -143,6 +146,7 @@ export const invitations = pgTable(
     email: varchar('email', { length: 320 }).notNull(),
     name: varchar('name', { length: 160 }).notNull(),
     role: userRoleEnum('role').notNull().default('client'),
+    language: languageEnum('language').notNull().default('en'),
     invitedByUserId: uuid('invited_by_user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),

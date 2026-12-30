@@ -16,8 +16,9 @@ import {
   users,
   type Invitation,
 } from '../../providers/drizzle/schema/schema';
-import { ResendService, invitationEmailHtml } from '../../providers/resend/resend.service';
-import type { AuthUser, UserRole } from '../../shared/types';
+import { invitationEmail } from '../../providers/resend/emails';
+import { ResendService } from '../../providers/resend/resend.service';
+import type { AuthUser, Language, UserRole } from '../../shared/types';
 import type { CreateInvitationDto } from './dto/invitations.dto';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -86,6 +87,7 @@ export class InvitationsService {
           email,
           name: dto.name.trim(),
           role,
+          language: dto.language ?? actor.language,
           invitedByUserId: actor.id,
           expiresAt,
         })
@@ -115,6 +117,7 @@ export class InvitationsService {
       email: invitations.email,
       name: invitations.name,
       role: invitations.role,
+      language: invitations.language,
       code: invitations.code,
       invitedByUserId: invitations.invitedByUserId,
       invitedByName: users.name,
@@ -203,9 +206,9 @@ export class InvitationsService {
   }
 
   async consume(
-    args: { code: string; userId: string; email: string },
+    args: { code: string; userId: string; email: string; language?: Language },
     client: DrizzleClient = this.drizzle.db,
-  ): Promise<UserRole> {
+  ): Promise<{ role: UserRole; language: Language }> {
     const row = await this.findActiveByCode(args.code, client);
     if (!row) throw new BadRequestException('invitation invalid or expired');
     if (row.email.toLowerCase() !== args.email.toLowerCase()) {
@@ -227,9 +230,8 @@ export class InvitationsService {
 
     if (!updated) throw new BadRequestException('invitation already used');
 
-    if (row.role !== 'client') {
-      await client.update(users).set({ role: row.role }).where(eq(users.id, args.userId));
-    }
+    const granted = { role: row.role, language: args.language ?? row.language };
+    await client.update(users).set(granted).where(eq(users.id, args.userId));
 
     const links = await client
       .select({ libraryId: libraryInvitations.libraryId })
@@ -247,7 +249,7 @@ export class InvitationsService {
         .where(eq(libraryInvitations.invitationId, row.id));
     }
 
-    return row.role;
+    return granted;
   }
 
   async pendingLibraryMembers(libraryId: string) {
@@ -334,8 +336,8 @@ export class InvitationsService {
     try {
       await this.resend.send({
         to: row.email,
-        subject: `${inviterName} invited you to PixelShare`,
-        html: invitationEmailHtml({
+        ...invitationEmail({
+          language: row.language,
           name: row.name,
           inviterName,
           asPhotographer: row.role === 'photographer',
@@ -361,6 +363,7 @@ export class InvitationsService {
       email: row.email,
       name: row.name,
       role: row.role,
+      language: row.language,
       code: row.code,
       invitedByUserId: row.invitedByUserId,
       createdAt: row.createdAt,

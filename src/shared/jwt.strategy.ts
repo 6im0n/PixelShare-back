@@ -25,6 +25,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (payload.type !== 'access') throw new UnauthorizedException('invalid token type');
     const user = await this.drizzle.findUserById(payload.sub);
     if (!user) throw new UnauthorizedException('user not found');
-    return { id: user.id, email: user.email, name: user.name, role: user.role };
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      language: user.language,
+    };
   }
 }

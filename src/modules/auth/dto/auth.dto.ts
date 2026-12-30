@@ -1,4 +1,5 @@
-import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { LANGUAGES, type Language } from '../../../shared/types';
 
 export class RegisterDto {
   @IsEmail()
@@ -19,6 +20,10 @@ export class RegisterDto {
   @MinLength(8)
   @MaxLength(8)
   invitationCode!: string;
+
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language?: Language;
 }
 
 export class LoginDto {

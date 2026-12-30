@@ -9,6 +9,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { LANGUAGES, type Language } from '../../../shared/types';
 
 export type InvitationRole = 'photographer' | 'client';
 
@@ -25,6 +26,10 @@ export class CreateInvitationDto {
   @IsOptional()
   @IsIn(['photographer', 'client'])
   role?: InvitationRole;
+
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language?: Language;
 
   @IsOptional()
   @IsArray()
