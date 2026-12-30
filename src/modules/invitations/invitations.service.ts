@@ -17,7 +17,7 @@ import {
   type Invitation,
 } from '../../providers/drizzle/schema/schema';
 import { ResendService, invitationEmailHtml } from '../../providers/resend/resend.service';
-import type { AuthUser } from '../../shared/types';
+import type { AuthUser, UserRole } from '../../shared/types';
 import type { CreateInvitationDto } from './dto/invitations.dto';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -43,18 +43,35 @@ export class InvitationsService {
   async create(actor: AuthUser, dto: CreateInvitationDto) {
     const email = dto.email.toLowerCase().trim();
 
+    const role = dto.role ?? 'client';
+    if (role === 'photographer') {
+      if (actor.role !== 'admin') {
+        throw new ForbiddenException('only admins can invite photographers');
+      }
+      if (dto.libraryIds?.length) {
+        throw new BadRequestException('photographers cannot be added to a library');
+      }
+    }
+    if (dto.libraryIds?.length) {
+      await this.assertOwnsLibraries(actor, dto.libraryIds);
+    }
+
     const existingUser = await this.drizzle.findUserByEmail(email);
     if (existingUser) {
+      // Models can work with several photographers, who cannot see each other's models.
+      if (role === 'client' && existingUser.role === 'client' && dto.libraryIds?.length) {
+        await this.drizzle.db
+          .insert(libraryClients)
+          .values(dto.libraryIds.map((libraryId) => ({ libraryId, clientId: existingUser.id })))
+          .onConflictDoNothing();
+        return { status: 'granted' as const, email, name: dto.name.trim() };
+      }
       throw new BadRequestException('a user with this email already exists');
     }
 
     const pending = await this.findActiveByEmail(email);
     if (pending) {
       throw new BadRequestException('a pending invitation already exists for this email');
-    }
-
-    if (dto.libraryIds?.length) {
-      await this.assertOwnsLibraries(actor, dto.libraryIds);
     }
 
     const expiresAt = new Date(Date.now() + EXPIRY_DAYS * 24 * 60 * 60 * 1000);
@@ -68,6 +85,7 @@ export class InvitationsService {
           code: candidate,
           email,
           name: dto.name.trim(),
+          role,
           invitedByUserId: actor.id,
           expiresAt,
         })
@@ -96,6 +114,7 @@ export class InvitationsService {
       id: invitations.id,
       email: invitations.email,
       name: invitations.name,
+      role: invitations.role,
       code: invitations.code,
       invitedByUserId: invitations.invitedByUserId,
       invitedByName: users.name,
@@ -106,19 +125,12 @@ export class InvitationsService {
       revokedAt: invitations.revokedAt,
     };
 
-    const rows =
-      actor.role === 'admin'
-        ? await this.drizzle.db
-            .select(baseSelect)
-            .from(invitations)
-            .innerJoin(users, eq(users.id, invitations.invitedByUserId))
-            .orderBy(desc(invitations.createdAt))
-        : await this.drizzle.db
-            .select(baseSelect)
-            .from(invitations)
-            .innerJoin(users, eq(users.id, invitations.invitedByUserId))
-            .where(eq(invitations.invitedByUserId, actor.id))
-            .orderBy(desc(invitations.createdAt));
+    const rows = await this.drizzle.db
+      .select(baseSelect)
+      .from(invitations)
+      .innerJoin(users, eq(users.id, invitations.invitedByUserId))
+      .where(eq(invitations.invitedByUserId, actor.id))
+      .orderBy(desc(invitations.createdAt));
 
     return rows.map((r) => ({
       ...r,
@@ -157,6 +169,10 @@ export class InvitationsService {
     if (row.revokedAt) throw new BadRequestException('invitation revoked');
     if (row.expiresAt < new Date()) throw new BadRequestException('invitation expired');
 
+    if (row.role !== 'client') {
+      throw new BadRequestException('photographers cannot be added to a library');
+    }
+
     await this.assertOwnsLibraries(actor, [libraryId]);
 
     await this.drizzle.db
@@ -183,13 +199,13 @@ export class InvitationsService {
   async lookup(code: string) {
     const row = await this.findActiveByCode(code);
     if (!row) throw new NotFoundException('invitation not found or no longer valid');
-    return { email: row.email, name: row.name };
+    return { email: row.email, name: row.name, role: row.role };
   }
 
   async consume(
     args: { code: string; userId: string; email: string },
     client: DrizzleClient = this.drizzle.db,
-  ): Promise<void> {
+  ): Promise<UserRole> {
     const row = await this.findActiveByCode(args.code, client);
     if (!row) throw new BadRequestException('invitation invalid or expired');
     if (row.email.toLowerCase() !== args.email.toLowerCase()) {
@@ -211,6 +227,10 @@ export class InvitationsService {
 
     if (!updated) throw new BadRequestException('invitation already used');
 
+    if (row.role !== 'client') {
+      await client.update(users).set({ role: row.role }).where(eq(users.id, args.userId));
+    }
+
     const links = await client
       .select({ libraryId: libraryInvitations.libraryId })
       .from(libraryInvitations)
@@ -226,6 +246,8 @@ export class InvitationsService {
         .delete(libraryInvitations)
         .where(eq(libraryInvitations.invitationId, row.id));
     }
+
+    return row.role;
   }
 
   async pendingLibraryMembers(libraryId: string) {
@@ -251,14 +273,13 @@ export class InvitationsService {
   private async assertOwnsLibraries(actor: AuthUser, libraryIds: string[]) {
     for (const id of libraryIds) {
       const lib = await this.drizzle.requireLibrary(id);
-      if (actor.role !== 'admin' && lib.photographerId !== actor.id) {
+      if (lib.photographerId !== actor.id) {
         throw new ForbiddenException(`not your library: ${id}`);
       }
     }
   }
 
   private assertActorCanManage(row: Invitation, actor: AuthUser) {
-    if (actor.role === 'admin') return;
     if (row.invitedByUserId !== actor.id) {
       throw new ForbiddenException('not your invitation');
     }
@@ -317,6 +338,7 @@ export class InvitationsService {
         html: invitationEmailHtml({
           name: row.name,
           inviterName,
+          asPhotographer: row.role === 'photographer',
           code: row.code,
           link,
         }),
@@ -338,6 +360,7 @@ export class InvitationsService {
       id: row.id,
       email: row.email,
       name: row.name,
+      role: row.role,
       code: row.code,
       invitedByUserId: row.invitedByUserId,
       createdAt: row.createdAt,

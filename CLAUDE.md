@@ -138,9 +138,13 @@ Register in `src/modules/oauth/oauth.registry.ts` (Map of providers). Credential
 
 | Role | Capabilities |
 |------|-------------|
-| `admin` | Full access — manage users, libraries, access rights, platform settings |
+| `admin` | Same as photographer for own libraries + models, plus manage staff accounts and invite photographers |
 | `photographer` | Upload files, create libraries, grant clients access, manage star ratings |
 | `client` | Browse granted libraries, rate photos (0–5 stars), download files |
+
+**Isolation:** admin and photographers never see each other's libraries, models or invitations. No admin bypass on library access. Admin user list = staff + own models + models linked to nobody.
+
+Role comes from the invitation (`invitations.role`), only admin can invite a `photographer`.
 
 Permission checks live in `DrizzleService` (`canAccessLibrary`, `isLibraryOwner`, `isLibraryClient`). Use these in services — never inline role checks. For role gating on routes, use `RolesGuard` + `@Roles(...)`.
 
@@ -167,6 +171,7 @@ Sharp run at upload time in `PhotosService.upload`. Thumbnails stored as `storag
 - **0–5 stars** (0 = unrated, delete row). Both photographer + client rate independently.
 - Tables: `stars (photoId, userId, value)` current rating (upsert on change), `star_history` append-only log of every change
 - `PUT /api/photos/:id/stars` — upsert star (value=0 deletes)
+- `libraries.selectionLimit` (null = none) caps how many photos each client can star; enforced in `StarsService.setStar`, owner exempt
 - `GET /api/photos/:id/stars` — ratings for photo + `myStars` + `photographerStars`
 - `GET /api/libraries/:libraryId/stars` — all ratings in library
 
@@ -174,7 +179,7 @@ Sharp run at upload time in `PhotosService.upload`. Thumbnails stored as `storag
 
 ## Auth Flow
 
-- `POST /api/auth/register` — email + password (Argon2id hash via `password.util.ts`) + name + optional role
+- `POST /api/auth/register` — email + password (Argon2id hash via `password.util.ts`) + name + invitation code (role comes from the invitation)
 - `POST /api/auth/login` — returns `{ accessToken, refreshToken, expiresIn, user }`
 - `POST /api/auth/refresh` — rotate access token via refresh token (separate `JWT_REFRESH_SECRET` if set, else fallback to `JWT_SECRET`)
 - `GET /api/auth/me` — current user (requires `Authorization: Bearer`)

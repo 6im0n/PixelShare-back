@@ -84,8 +84,7 @@ export class DrizzleService {
     return !!row;
   }
 
-  async canAccessLibrary(libraryId: string, userId: string, role: string): Promise<boolean> {
-    if (role === 'admin') return true;
+  async canAccessLibrary(libraryId: string, userId: string): Promise<boolean> {
     if (await this.isLibraryOwner(libraryId, userId)) return true;
     return this.isLibraryClient(libraryId, userId);
   }

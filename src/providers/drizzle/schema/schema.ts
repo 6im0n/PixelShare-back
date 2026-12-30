@@ -51,11 +51,13 @@ export const libraries = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
     shootDate: timestamp('shoot_date', { withTimezone: true }),
+    selectionLimit: integer('selection_limit'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     photographerIdx: index('libraries_photographer_idx').on(t.photographerId),
+    selectionLimitCheck: check('libraries_selection_limit_min', sql`${t.selectionLimit} >= 1`),
   }),
 );
 
@@ -140,6 +142,7 @@ export const invitations = pgTable(
     code: varchar('code', { length: 8 }).notNull(),
     email: varchar('email', { length: 320 }).notNull(),
     name: varchar('name', { length: 160 }).notNull(),
+    role: userRoleEnum('role').notNull().default('client'),
     invitedByUserId: uuid('invited_by_user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),

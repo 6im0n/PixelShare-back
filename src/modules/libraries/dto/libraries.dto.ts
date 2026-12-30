@@ -1,10 +1,13 @@
 import {
   IsDateString,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -20,6 +23,12 @@ export class CreateLibraryDto {
   @IsOptional()
   @IsDateString()
   shootDate?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5000)
+  selectionLimit?: number | null;
 }
 
 export class UpdateLibraryDto {
@@ -33,6 +42,12 @@ export class UpdateLibraryDto {
   @IsOptional()
   @IsDateString()
   shootDate?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5000)
+  selectionLimit?: number | null;
 }
 
 export class GrantClientDto {

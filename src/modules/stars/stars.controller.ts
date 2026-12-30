@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Put } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../shared/current-user.decorator';
 import type { AuthUser } from '../../shared/types';
@@ -11,6 +12,7 @@ import { StarsService } from './stars.service';
 export class StarsController {
   constructor(private readonly stars: StarsService) {}
 
+  @SkipThrottle({ strict: true, lookup: true })
   @Put('photos/:id/stars')
   setStar(
     @Param('id', ParseUUIDPipe) id: string,

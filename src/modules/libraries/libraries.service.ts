@@ -47,7 +47,7 @@ export class LibrariesService {
   }
 
   async submitSelection(libraryId: string, user: AuthUser) {
-    if (!(await this.drizzle.canAccessLibrary(libraryId, user.id, user.role))) {
+    if (!(await this.drizzle.canAccessLibrary(libraryId, user.id))) {
       throw new ForbiddenException('no access to this library');
     }
     const lib = await this.drizzle.requireLibrary(libraryId);
@@ -100,6 +100,12 @@ export class LibrariesService {
       selectedCount = rows[0]?.count ?? 0;
     }
 
+    if (lib.selectionLimit !== null && selectedCount > lib.selectionLimit) {
+      throw new BadRequestException(
+        `you selected ${selectedCount} photos but the limit is ${lib.selectionLimit}`,
+      );
+    }
+
     await this.resend.send({
       to: photographer.email,
       subject: `${user.name} selected ${selectedCount}/${total} photos in ${lib.name}`,
@@ -124,17 +130,12 @@ export class LibrariesService {
       photographerId: libraries.photographerId,
       photographerName: users.name,
       shootDate: libraries.shootDate,
+      selectionLimit: libraries.selectionLimit,
       createdAt: libraries.createdAt,
       updatedAt: libraries.updatedAt,
     };
 
-    if (user.role === 'admin') {
-      return db
-        .select(baseSelect)
-        .from(libraries)
-        .innerJoin(users, eq(users.id, libraries.photographerId));
-    }
-    if (user.role === 'photographer') {
+    if (user.role === 'admin' || user.role === 'photographer') {
       return db
         .select(baseSelect)
         .from(libraries)
@@ -150,7 +151,7 @@ export class LibrariesService {
   }
 
   async get(id: string, user: AuthUser) {
-    if (!(await this.drizzle.canAccessLibrary(id, user.id, user.role))) {
+    if (!(await this.drizzle.canAccessLibrary(id, user.id))) {
       throw new ForbiddenException('no access to this library');
     }
     const [row] = await this.drizzle.db
@@ -160,6 +161,7 @@ export class LibrariesService {
         photographerId: libraries.photographerId,
         photographerName: users.name,
         shootDate: libraries.shootDate,
+        selectionLimit: libraries.selectionLimit,
         createdAt: libraries.createdAt,
         updatedAt: libraries.updatedAt,
       })
@@ -181,6 +183,7 @@ export class LibrariesService {
         name: dto.name,
         photographerId: user.id,
         shootDate: dto.shootDate ? new Date(dto.shootDate) : null,
+        selectionLimit: dto.selectionLimit ?? null,
       })
       .returning();
     if (!row) throw new BadRequestException('create failed');
@@ -188,10 +191,11 @@ export class LibrariesService {
   }
 
   async update(id: string, user: AuthUser, dto: UpdateLibraryDto) {
-    await this.assertOwnerOrAdmin(id, user);
+    await this.assertOwner(id, user);
     const patch: Partial<typeof libraries.$inferInsert> = { updatedAt: new Date() };
     if (dto.name !== undefined) patch.name = dto.name;
     if (dto.shootDate !== undefined) patch.shootDate = new Date(dto.shootDate);
+    if (dto.selectionLimit !== undefined) patch.selectionLimit = dto.selectionLimit;
     const [row] = await this.drizzle.db
       .update(libraries)
       .set(patch)
@@ -202,7 +206,7 @@ export class LibrariesService {
   }
 
   async remove(id: string, user: AuthUser) {
-    await this.assertOwnerOrAdmin(id, user);
+    await this.assertOwner(id, user);
     const photoRows = await this.drizzle.db
       .select({ originalPath: photos.originalPath, thumbnailPath: photos.thumbnailPath })
       .from(photos)
@@ -221,7 +225,7 @@ export class LibrariesService {
   }
 
   async grantClient(id: string, clientId: string, user: AuthUser) {
-    await this.assertOwnerOrAdmin(id, user);
+    await this.assertOwner(id, user);
     const client = await this.drizzle.requireUser(clientId);
     if (client.role !== 'client') {
       throw new BadRequestException('target user is not a client');
@@ -235,7 +239,7 @@ export class LibrariesService {
   }
 
   async revokeClient(id: string, clientId: string, user: AuthUser) {
-    await this.assertOwnerOrAdmin(id, user);
+    await this.assertOwner(id, user);
 
     const photoRows = await this.drizzle.db
       .select({ id: photos.id })
@@ -266,7 +270,7 @@ export class LibrariesService {
   }
 
   async listClients(id: string, user: AuthUser) {
-    await this.assertOwnerOrAdmin(id, user);
+    await this.assertOwner(id, user);
     const registered = await this.drizzle.db
       .select({
         id: users.id,
@@ -292,9 +296,8 @@ export class LibrariesService {
     };
   }
 
-  private async assertOwnerOrAdmin(libraryId: string, user: AuthUser) {
+  private async assertOwner(libraryId: string, user: AuthUser) {
     const lib = await this.drizzle.requireLibrary(libraryId);
-    if (user.role === 'admin') return lib;
     if (lib.photographerId !== user.id) {
       throw new ForbiddenException('not your library');
     }

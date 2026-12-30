@@ -1,10 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, exists, ne, notExists, or, sql } from 'drizzle-orm';
 import { ConfigService } from '@nestjs/config';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
 import { ResendService, verificationEmailHtml } from '../../providers/resend/resend.service';
-import { users, libraries, libraryClients } from '../../providers/drizzle/schema/schema';
+import { invitations, users, libraries, libraryClients } from '../../providers/drizzle/schema/schema';
 import { hashPassword, verifyPassword } from '../../shared/password.util';
 import type { UpdateMeDto, UpdateUserDto, RequestEmailChangeDto } from './dto/account.dto';
 
@@ -100,41 +100,17 @@ export class AccountService {
     return { ok: true, message: 'Verification email sent to new address.' };
   }
 
-  async listUsers() {
-    const rows = await this.drizzle.db.select().from(users);
+  async listUsers(actorId: string) {
+    const rows = await this.drizzle.db.select().from(users).where(this.manageableBy(actorId));
     return rows.map(sanitize);
   }
 
-  async listClients(actorId: string, actorRole: string) {
-    if (actorRole === 'admin') {
-      const rows = await this.drizzle.db
-        .select()
-        .from(users)
-        .where(eq(users.role, 'client'));
-      return rows.map(sanitize);
-    }
-    const rows = await this.drizzle.db
-      .selectDistinct({
-        id: users.id,
-        email: users.email,
-        name: users.name,
-        role: users.role,
-        emailVerified: users.emailVerified,
-        pendingEmail: users.pendingEmail,
-        oauthProvider: users.oauthProvider,
-        oauthProviderId: users.oauthProviderId,
-        lastLoginAt: users.lastLoginAt,
-        createdAt: users.createdAt,
-        updatedAt: users.updatedAt,
-      })
-      .from(users)
-      .innerJoin(libraryClients, eq(libraryClients.clientId, users.id))
-      .innerJoin(libraries, eq(libraries.id, libraryClients.libraryId))
-      .where(and(eq(libraries.photographerId, actorId), eq(users.role, 'client')));
-    return rows;
+  async listClients(actorId: string) {
+    const rows = await this.drizzle.db.select().from(users).where(this.modelOf(actorId));
+    return rows.map(sanitize);
   }
 
-  async getUserLibraries(userId: string) {
+  async getUserLibraries(userId: string, actorId: string) {
     const rows = await this.drizzle.db
       .select({
         id: libraries.id,
@@ -143,12 +119,12 @@ export class AccountService {
       })
       .from(libraryClients)
       .innerJoin(libraries, eq(libraryClients.libraryId, libraries.id))
-      .where(eq(libraryClients.clientId, userId));
+      .where(and(eq(libraryClients.clientId, userId), eq(libraries.photographerId, actorId)));
     return rows;
   }
 
-  async updateUser(userId: string, dto: UpdateUserDto) {
-    const target = await this.drizzle.requireUser(userId);
+  async updateUser(userId: string, dto: UpdateUserDto, actorId: string) {
+    const target = await this.requireManageable(userId, actorId);
 
     const patch: Partial<typeof users.$inferInsert> = { updatedAt: new Date() };
     if (dto.name !== undefined) patch.name = dto.name;
@@ -173,8 +149,8 @@ export class AccountService {
     return sanitize(row);
   }
 
-  async deleteUser(userId: string) {
-    const target = await this.drizzle.requireUser(userId);
+  async deleteUser(userId: string, actorId: string) {
+    const target = await this.requireManageable(userId, actorId);
     if (target.role === 'admin' && !(await this.hasOtherAdmin(userId))) {
       throw new ConflictException('cannot delete the last remaining admin');
     }
@@ -190,6 +166,61 @@ export class AccountService {
       throw err;
     }
     return { deleted: true };
+  }
+
+  private async requireManageable(userId: string, actorId: string) {
+    const [row] = await this.drizzle.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), this.manageableBy(actorId)))
+      .limit(1);
+    if (!row) throw new NotFoundException('user not found');
+    return row;
+  }
+
+  // Models nobody is linked to stay manageable, otherwise no one could ever delete them.
+  private manageableBy(actorId: string) {
+    return or(
+      ne(users.role, 'client'),
+      this.modelOf(actorId),
+      and(notExists(this.sharedLibrariesOfUser()), notExists(this.modelInvitationsOfUser())),
+    );
+  }
+
+  private modelOf(actorId: string) {
+    return and(
+      eq(users.role, 'client'),
+      or(
+        exists(this.sharedLibrariesOfUser(actorId)),
+        exists(this.modelInvitationsOfUser(actorId)),
+      ),
+    );
+  }
+
+  private sharedLibrariesOfUser(ownerId?: string) {
+    return this.drizzle.db
+      .select({ id: libraries.id })
+      .from(libraryClients)
+      .innerJoin(libraries, eq(libraries.id, libraryClients.libraryId))
+      .where(
+        and(
+          eq(libraryClients.clientId, users.id),
+          ownerId ? eq(libraries.photographerId, ownerId) : undefined,
+        ),
+      );
+  }
+
+  private modelInvitationsOfUser(inviterId?: string) {
+    return this.drizzle.db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.consumedByUserId, users.id),
+          eq(invitations.role, 'client'),
+          inviterId ? eq(invitations.invitedByUserId, inviterId) : undefined,
+        ),
+      );
   }
 
   private async hasOtherAdmin(excludeUserId: string): Promise<boolean> {

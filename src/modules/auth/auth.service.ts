@@ -67,8 +67,8 @@ export class AuthService {
         .values({ email, name: dto.name, passwordHash, role: 'client' })
         .returning();
       if (!created) throw new BadRequestException('failed to create user');
-      await this.invitations.consume({ code, userId: created.id, email }, tx);
-      return created;
+      const role = await this.invitations.consume({ code, userId: created.id, email }, tx);
+      return { ...created, role };
     });
 
     const token = randomUUID();
