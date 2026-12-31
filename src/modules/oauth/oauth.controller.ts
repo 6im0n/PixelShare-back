@@ -1,8 +1,9 @@
 import {
   BadRequestException,
   Controller,
-  ForbiddenException,
   Get,
+  HttpStatus,
+  Logger,
   Param,
   Query,
   Req,
@@ -13,6 +14,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public } from '../../shared/public.decorator';
+import { OAuthError } from './oauth.error';
 import { listOAuthProviders } from './oauth.registry';
 import { OAuthService } from './oauth.service';
 
@@ -55,6 +57,8 @@ function safeEqual(a: string, b: string): boolean {
 @ApiTags('oauth')
 @Controller('oauth')
 export class OAuthController {
+  private readonly logger = new Logger(OAuthController.name);
+
   constructor(
     private readonly oauth: OAuthService,
     private readonly config: ConfigService,
@@ -73,27 +77,31 @@ export class OAuthController {
     @Query('invitation') invitation: string | undefined,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    const { url, state } = this.oauth.buildAuthorizationUrl(provider);
-    const isProd = process.env.NODE_ENV === 'production';
-    const cookieOpts = {
-      httpOnly: true,
-      sameSite: 'lax' as const,
-      secure: isProd,
-      signed: true,
-      path: '/',
-      maxAge: 600,
-    };
-    res.setCookie(STATE_COOKIE, state, cookieOpts);
-    if (invitation) {
-      const code = invitation.toUpperCase();
-      if (!INVITATION_CODE_RE.test(code)) {
-        throw new BadRequestException('invalid invitation code');
+    try {
+      const { url, state } = this.oauth.buildAuthorizationUrl(provider);
+      const isProd = process.env.NODE_ENV === 'production';
+      const cookieOpts = {
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        secure: isProd,
+        signed: true,
+        path: '/',
+        maxAge: 600,
+      };
+      res.setCookie(STATE_COOKIE, state, cookieOpts);
+      if (invitation) {
+        const code = invitation.toUpperCase();
+        if (!INVITATION_CODE_RE.test(code)) {
+          throw new OAuthError('invite_invalid', 'invalid invitation code');
+        }
+        res.setCookie(INVITATION_COOKIE, code, cookieOpts);
+      } else {
+        res.clearCookie(INVITATION_COOKIE, { path: '/' });
       }
-      res.setCookie(INVITATION_COOKIE, code, cookieOpts);
-    } else {
-      res.clearCookie(INVITATION_COOKIE, { path: '/' });
+      res.redirect(url, 302);
+    } catch (err) {
+      this.redirectError(res, err);
     }
-    res.redirect(url, 302);
   }
 
   @Public()
@@ -102,41 +110,76 @@ export class OAuthController {
     @Param('provider') provider: string,
     @Query('code') code: string,
     @Query('state') state: string,
+    @Query('error') providerError: string | undefined,
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    if (!code) throw new BadRequestException('missing code');
-    if (!state) throw new BadRequestException('missing state');
-
-    const signedState = req.cookies?.[STATE_COOKIE];
-    const unsigned = signedState ? req.unsignCookie(signedState) : null;
-    if (!unsigned?.valid || !unsigned.value || !safeEqual(unsigned.value, state)) {
-      res.clearCookie(STATE_COOKIE, { path: '/' });
-      res.clearCookie(INVITATION_COOKIE, { path: '/' });
-      throw new ForbiddenException('invalid oauth state');
-    }
-    res.clearCookie(STATE_COOKIE, { path: '/' });
-
-    const signedInv = req.cookies?.[INVITATION_COOKIE];
-    const unsignedInv = signedInv ? req.unsignCookie(signedInv) : null;
-    const raw = (unsignedInv?.valid ? unsignedInv.value ?? '' : '').toUpperCase();
-    const invitationCode = INVITATION_CODE_RE.test(raw) ? raw : undefined;
-    res.clearCookie(INVITATION_COOKIE, { path: '/' });
-
-    const tokens = await this.oauth.handleCallback(provider, code, invitationCode);
-    const frontendUrl = this.config.get<string>('FRONTEND_OAUTH_REDIRECT');
-    if (frontendUrl && !isAllowedRedirect(frontendUrl)) {
-      throw new BadRequestException('FRONTEND_OAUTH_REDIRECT origin not allowed');
-    }
-    if (frontendUrl) {
-      const params = new URLSearchParams({
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        expiresIn: String(tokens.expiresIn),
-      });
-      res.redirect(`${frontendUrl}#${params.toString()}`, 302);
+    const frontendUrl = this.frontendUrl();
+    let tokens: Awaited<ReturnType<OAuthService['handleCallback']>>;
+    try {
+      const invitationCode = this.readCallbackCookies(req, res, state, providerError);
+      if (!code) throw new OAuthError('failed', 'missing code');
+      tokens = await this.oauth.handleCallback(provider, code, invitationCode);
+    } catch (err) {
+      this.redirectError(res, err);
       return;
     }
-    return tokens;
+
+    if (!frontendUrl) return tokens;
+    const params = new URLSearchParams({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresIn: String(tokens.expiresIn),
+    });
+    res.redirect(`${frontendUrl}#${params.toString()}`, 302);
+  }
+
+  /** Clears both one-time cookies, checks the state and returns the invitation code, if any. */
+  private readCallbackCookies(
+    req: FastifyRequest,
+    res: FastifyReply,
+    state: string | undefined,
+    providerError: string | undefined,
+  ): string | undefined {
+    const read = (name: string) => {
+      const signed = req.cookies?.[name];
+      const unsigned = signed ? req.unsignCookie(signed) : null;
+      return unsigned?.valid ? unsigned.value : null;
+    };
+    const expectedState = read(STATE_COOKIE);
+    const invitation = (read(INVITATION_COOKIE) ?? '').toUpperCase();
+    res.clearCookie(STATE_COOKIE, { path: '/' });
+    res.clearCookie(INVITATION_COOKIE, { path: '/' });
+
+    if (providerError === 'access_denied') {
+      throw new OAuthError('cancelled', 'sign-in cancelled at the provider');
+    }
+    if (providerError) throw new OAuthError('failed', 'provider returned an error');
+    if (!state || !expectedState || !safeEqual(expectedState, state)) {
+      throw new OAuthError('expired', 'invalid oauth state', HttpStatus.FORBIDDEN);
+    }
+    return INVITATION_CODE_RE.test(invitation) ? invitation : undefined;
+  }
+
+  private frontendUrl(): string | undefined {
+    const url = this.config.get<string>('FRONTEND_OAUTH_REDIRECT');
+    if (url && !isAllowedRedirect(url)) {
+      throw new BadRequestException('FRONTEND_OAUTH_REDIRECT origin not allowed');
+    }
+    return url || undefined;
+  }
+
+  /**
+   * The browser is on the API origin here, so an exception would show raw JSON.
+   * Only the code reaches the URL: messages can contain the provider's response.
+   */
+  private redirectError(res: FastifyReply, err: unknown): void {
+    const frontendUrl = this.frontendUrl();
+    if (!frontendUrl) throw err;
+    const code = err instanceof OAuthError ? err.code : 'failed';
+    const detail = err instanceof Error ? err.message : String(err);
+    if (code === 'failed') this.logger.error(`oauth sign-in failed: ${detail}`);
+    else this.logger.warn(`oauth sign-in refused: ${code}`);
+    res.redirect(`${frontendUrl}#${new URLSearchParams({ error: code }).toString()}`, 302);
   }
 }

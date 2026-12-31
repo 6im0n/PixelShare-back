@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { AuthService } from '../auth/auth.service';
@@ -6,6 +6,7 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
 import { users } from '../../providers/drizzle/schema/schema';
 import { getOAuthProvider } from './oauth.registry';
+import { OAuthError } from './oauth.error';
 import type { OAuthProfile } from './oauth.types';
 
 @Injectable()
@@ -39,13 +40,19 @@ export class OAuthService {
 
     const existingEmail = await this.drizzle.findUserByEmail(profile.email);
     if (existingEmail) {
-      throw new ConflictException(
-        'an account already exists for this email — sign in with your password and link the provider from your account settings',
+      throw new OAuthError(
+        'account_exists',
+        'an account already exists for this email — sign in with your password',
+        HttpStatus.CONFLICT,
       );
     }
 
     if (!invitationCode) {
-      throw new UnauthorizedException('invitation code required to register');
+      throw new OAuthError(
+        'invite_required',
+        'invitation code required to register',
+        HttpStatus.UNAUTHORIZED,
+      );
     }
 
     const email = profile.email.toLowerCase();
@@ -63,10 +70,12 @@ export class OAuthService {
         })
         .returning();
       if (!created) throw new InternalServerErrorException('create oauth user failed');
-      const invited = await this.invitations.consume(
-        { code: invitationCode, userId: created.id, email },
-        tx,
-      );
+      const invited = await this.invitations
+        .consume({ code: invitationCode, userId: created.id, email }, tx)
+        .catch((err: unknown) => {
+          if (err instanceof BadRequestException) throw new OAuthError('invite_invalid', err.message);
+          throw err;
+        });
       return { ...created, ...invited };
     });
   }
