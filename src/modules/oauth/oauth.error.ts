@@ -7,6 +7,7 @@ export type OAuthErrorCode =
   | 'invite_invalid'
   | 'cancelled'
   | 'expired'
+  | 'too_many'
   | 'failed';
 
 export class OAuthError extends HttpException {
