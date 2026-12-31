@@ -8,7 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { desc, eq } from 'drizzle-orm';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
 import { photos } from '../../providers/drizzle/schema/schema';
@@ -64,7 +64,7 @@ export class PhotosService {
     }
     if (!file.buffer?.length) throw new BadRequestException('empty file');
 
-    let meta: sharp.Metadata;
+    let meta: Metadata;
     try {
       meta = await sharp(file.buffer, { failOn: 'truncated' }).metadata();
     } catch {
