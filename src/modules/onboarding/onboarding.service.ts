@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { eq, or } from 'drizzle-orm';
 import { ConfigService } from '@nestjs/config';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
-import { ResendService, verificationEmailHtml } from '../../providers/resend/resend.service';
+import { adminWelcomeEmail } from '../../providers/resend/emails';
+import { ResendService } from '../../providers/resend/resend.service';
 import { users } from '../../providers/drizzle/schema/schema';
 import { hashPassword } from '../../shared/password.util';
 import type { SetupDto } from './dto/onboarding.dto';
@@ -68,7 +69,7 @@ export class OnboardingService implements OnModuleInit {
     const passwordHash = await hashPassword(dto.password);
     const [user] = await this.drizzle.db
       .insert(users)
-      .values({ email, name: dto.name, passwordHash, role: 'admin', emailVerified: true })
+      .values({ email, name: dto.name, passwordHash, role: 'admin', language: dto.language, emailVerified: true })
       .returning();
 
     this.completed = true;
@@ -81,12 +82,10 @@ export class OnboardingService implements OnModuleInit {
     try {
       await this.resend.send({
         to: email,
-        subject: 'Welcome to PixelShare — admin account created',
-        html: verificationEmailHtml({
+        ...adminWelcomeEmail({
+          language: user!.language,
           name: dto.name,
           link: `${frontendUrl}/login`,
-          subject: 'Welcome to PixelShare',
-          action: 'Your PixelShare admin account has been created. You can now sign in.',
         }),
       });
     } catch {

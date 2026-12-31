@@ -1,4 +1,5 @@
-import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { LANGUAGES, type Language } from '../../../shared/types';
 
 export class SetupDto {
   @IsString()
@@ -19,4 +20,8 @@ export class SetupDto {
   @MinLength(8)
   @MaxLength(256)
   password!: string;
+
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language?: Language;
 }

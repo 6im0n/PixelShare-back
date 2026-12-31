@@ -58,6 +58,8 @@ src/
     resend/
       resend.module.ts             # @Global
       resend.service.ts            # fetch-based wrapper, no-op when RESEND_API_KEY missing
+      email-layout.ts              # Shared HTML layout + escaping
+      emails.ts                    # All email texts, en + fr
   shared/
     jwt.strategy.ts                # Passport JWT strategy (Bearer header)
     jwt-auth.guard.ts              # Global guard, skips @Public() routes
@@ -145,6 +147,8 @@ Register in `src/modules/oauth/oauth.registry.ts` (Map of providers). Credential
 **Isolation:** admin and photographers never see each other's libraries, models or invitations. No admin bypass on library access. Admin user list = staff + own models + models linked to nobody.
 
 Role comes from the invitation (`invitations.role`), only admin can invite a `photographer`.
+
+**Language:** `users.language` + `invitations.language` (`en` / `fr`). Emails always use the recipient's language. Invitation language = chosen by inviter, default inviter's own. Web app keeps `users.language` in sync via `PATCH /account/me`.
 
 Permission checks live in `DrizzleService` (`canAccessLibrary`, `isLibraryOwner`, `isLibraryClient`). Use these in services — never inline role checks. For role gating on routes, use `RolesGuard` + `@Roles(...)`.
 

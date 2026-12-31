@@ -12,11 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, gt } from 'drizzle-orm';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
 import { passwordResetTokens, users, type User } from '../../providers/drizzle/schema/schema';
-import {
-  ResendService,
-  passwordResetEmailHtml,
-  verificationEmailHtml,
-} from '../../providers/resend/resend.service';
+import { passwordResetEmail, verifyEmail } from '../../providers/resend/emails';
+import { ResendService } from '../../providers/resend/resend.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { hashPassword, verifyPassword } from '../../shared/password.util';
 import type { AuthUser, JwtPayload } from '../../shared/types';
@@ -67,8 +64,11 @@ export class AuthService {
         .values({ email, name: dto.name, passwordHash, role: 'client' })
         .returning();
       if (!created) throw new BadRequestException('failed to create user');
-      const role = await this.invitations.consume({ code, userId: created.id, email }, tx);
-      return { ...created, role };
+      const invited = await this.invitations.consume(
+        { code, userId: created.id, email, language: dto.language },
+        tx,
+      );
+      return { ...created, ...invited };
     });
 
     const token = randomUUID();
@@ -145,7 +145,13 @@ export class AuthService {
       accessToken,
       refreshToken,
       expiresIn: this.accessTtlSec,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        language: user.language,
+      },
     };
   }
 
@@ -230,8 +236,7 @@ export class AuthService {
       const link = `${frontendUrl}/reset-password?token=${token}`;
       await this.resend.send({
         to: user.email,
-        subject: 'Reset your PixelShare password',
-        html: passwordResetEmailHtml({ name: user.name, link }),
+        ...passwordResetEmail({ language: user.language, name: user.name, link }),
       });
     } catch {
       // do not let email failure surface to caller
@@ -268,14 +273,7 @@ export class AuthService {
     const link = `${frontendUrl}/verify-email?token=${token}`;
     await this.resend.send({
       to: user.email,
-      subject: 'Verify your PixelShare email',
-      html: verificationEmailHtml({
-        name: user.name,
-        link,
-        subject: 'Verify your PixelShare email',
-        action: 'Please verify your email address to complete your PixelShare registration.',
-        note: `Or copy this link: ${link}`,
-      }),
+      ...verifyEmail({ language: user.language, name: user.name, link }),
     });
   }
 }

@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, exists, ne, notExists, or, sql } from 'drizzle-orm';
 import { ConfigService } from '@nestjs/config';
 import { DrizzleService } from '../../providers/drizzle/drizzle.service';
-import { ResendService, verificationEmailHtml } from '../../providers/resend/resend.service';
+import { emailChangeEmail } from '../../providers/resend/emails';
+import { ResendService } from '../../providers/resend/resend.service';
 import { invitations, users, libraries, libraryClients } from '../../providers/drizzle/schema/schema';
 import { hashPassword, verifyPassword } from '../../shared/password.util';
 import type { UpdateMeDto, UpdateUserDto, RequestEmailChangeDto } from './dto/account.dto';
@@ -32,6 +33,7 @@ export class AccountService {
     const patch: Partial<typeof users.$inferInsert> = { updatedAt: new Date() };
 
     if (dto.name !== undefined) patch.name = dto.name;
+    if (dto.language !== undefined) patch.language = dto.language;
 
     if (dto.password !== undefined) {
       if (!dto.currentPassword) throw new BadRequestException('current password required');
@@ -84,14 +86,7 @@ export class AccountService {
       const user = await this.drizzle.requireUser(userId);
       await this.resend.send({
         to: newEmail,
-        subject: 'Confirm your new PixelShare email',
-        html: verificationEmailHtml({
-          name: user.name,
-          link,
-          subject: 'Confirm your new PixelShare email',
-          action: 'You requested an email address change on PixelShare. Click below to confirm your new address.',
-          note: `Or copy this link: ${link}`,
-        }),
+        ...emailChangeEmail({ language: user.language, name: user.name, link }),
       });
     } catch {
       // email failure non-blocking
@@ -129,6 +124,7 @@ export class AccountService {
     const patch: Partial<typeof users.$inferInsert> = { updatedAt: new Date() };
     if (dto.name !== undefined) patch.name = dto.name;
     if (dto.role !== undefined) patch.role = dto.role;
+    if (dto.language !== undefined) patch.language = dto.language;
     if (dto.password !== undefined) patch.passwordHash = await hashPassword(dto.password);
 
     if (
